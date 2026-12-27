@@ -151,7 +151,7 @@
     .divider {
         height: 1px;
         width: 90%;
-        margin: 0 auto 2vw auto;
+        margin: 0 auto 1.6vw auto;
         background: linear-gradient(90deg, transparent, rgba(255,255,255,0.2), transparent);
     }
 
@@ -162,8 +162,15 @@
         flex: 2;
         display: flex;
         flex-direction: column;
-        justify-content: center;
-        padding: 0 4vw;
+        justify-content: flex-start;
+        padding: 0.4vw 4vw 0 4vw;
+        min-height: 0;
+        overflow-y: auto;
+        scrollbar-width: none;
+    }
+
+    .bottom-part::-webkit-scrollbar {
+        display: none;
     }
 
     .meta-row {
@@ -173,7 +180,8 @@
         font-size: 2.2vw;
         font-weight: 600;
         color: #fca311;
-        margin-bottom: 1.5vw;
+        margin-bottom: 1.2vw;
+        flex-shrink: 0;
     }
 
     .source-tag {
@@ -194,7 +202,7 @@
     .message-card {
         display: flex;
         flex-direction: column;
-        gap: 0.6vw;
+        gap: 0.65vw;
     }
 
     .message-text {
@@ -204,6 +212,7 @@
         line-height: 1.35;
         letter-spacing: 0.02em;
         text-shadow: 0 2px 4px rgba(0,0,0,0.5);
+        word-break: break-word;
         opacity: 0;
         transform: translateY(8px);
         transition: opacity 0.8s ease, transform 0.8s ease;
@@ -218,14 +227,18 @@
         transform: translateY(0);
     }
 
-    /* RSS 標題最多顯示兩行並自動省略 */
-    .message-text.clamp-2 {
-        display: -webkit-box;
-        -webkit-line-clamp: 2;
-        -webkit-box-orient: vertical;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        word-break: break-word;
+    /* 完整文章顯示樣式 (無行數限制) */
+    .message-text.full-post-title {
+        font-size: 2.6vw;
+        font-weight: 600;
+        line-height: 1.35;
+    }
+
+    .message-text.full-post-body {
+        font-size: 1.9vw;
+        font-weight: 400;
+        color: rgba(255, 255, 255, 0.88);
+        line-height: 1.45;
     }
 </style>
 </head>
@@ -247,7 +260,7 @@
 
     <div class="divider"></div>
 
-    <div class="bottom-part">
+    <div class="bottom-part" id="bottomPart">
         <div class="meta-row">
             <div class="source-tag">
                 <span class="source-dot" id="sourceDot"></span>
@@ -299,7 +312,7 @@ function escapeHtml(str) {
         .replace(/"/g, '&quot;');
 }
 
-function cleanRssTitle(raw) {
+function cleanRssText(raw) {
     const tmp = document.createElement('div');
     tmp.innerHTML = String(raw || '');
     return (tmp.textContent || tmp.innerText || '').replace(/\s+/g, ' ').trim();
@@ -332,7 +345,8 @@ async function fetchRssItems(feedUrl) {
             const data = await res.json();
             if (data.status === 'ok' && Array.isArray(data.items) && data.items.length > 0) {
                 return data.items.map(item => ({
-                    title: cleanRssTitle(item.title),
+                    title: cleanRssText(item.title),
+                    body: cleanRssText(item.description || item.content || ''),
                     pubDate: item.pubDate || ''
                 })).filter(i => i.title);
             }
@@ -355,9 +369,11 @@ async function fetchRssItems(feedUrl) {
             if (nodes.length > 0) {
                 const items = nodes.map(node => {
                     const titleNode = node.querySelector('title');
+                    const bodyNode = node.querySelector('description, summary, content');
                     const dateNode = node.querySelector('pubDate, published, updated, date');
                     return {
-                        title: cleanRssTitle(titleNode ? titleNode.textContent : ''),
+                        title: cleanRssText(titleNode ? titleNode.textContent : ''),
+                        body: cleanRssText(bodyNode ? bodyNode.textContent : ''),
                         pubDate: dateNode ? dateNode.textContent.trim() : ''
                     };
                 }).filter(i => i.title);
@@ -370,41 +386,52 @@ async function fetchRssItems(feedUrl) {
 }
 
 // ==========================================
-// 3. 資料獲取區 (天氣、港鐵、RTHK、及 5 個 RSS 頻道)
+// 3. 資料獲取區 (天氣、港鐵、及 6 個 RSS 頻道)
 // ==========================================
 let weatherData = { temp: "--", hum: "--" };
 let mtrSchedule = ["暫無列車資訊", "", ""];
-let newsHeadlines = [["<span class='highlight'>即時要聞</span> 載入中", "請稍候..."]];
 
 const rssChannels = {
     unwire: {
         label: "Unwire.hk 最新資訊",
         url: "https://feeds.feedburner.com/unwirelife/",
         title: "正在讀取 Unwire.hk 最新文章...",
+        body: "",
+        time: ""
+    },
+    rthk: {
+        label: "香港電台 即時要聞 RTHK",
+        url: "https://rthk9.rthk.hk/rthk/news/rss/c_expressnews_clocal.xml",
+        title: "正在讀取 香港電台 即時要聞...",
+        body: "",
         time: ""
     },
     hkepc: {
         label: "HKEPC 最新資訊",
         url: "https://www.hkepc.com/rss",
         title: "正在讀取 HKEPC 最新文章...",
+        body: "",
         time: ""
     },
     whaleagent: {
         label: "WhaleAgent 最新資訊",
         url: "https://whaleagent.io/rss.xml",
         title: "正在讀取 WhaleAgent 最新文章...",
+        body: "",
         time: ""
     },
     hket: {
         label: "香港經濟日報 副刊生活",
         url: "https://www.hket.com/rss/lifestyle",
         title: "正在讀取 香港經濟日報 副刊最新文章...",
+        body: "",
         time: ""
     },
     hkcert: {
         label: "HKCERT 保安公告",
         url: "https://www.hkcert.org/tc/getrss/security-bulletin",
         title: "正在讀取 HKCERT 最新保安公告...",
+        body: "",
         time: ""
     }
 };
@@ -445,48 +472,27 @@ async function fetchMTR() {
     } catch (e) {}
 }
 
-async function fetchNews() {
-    const items = await fetchRssItems("https://rthk9.rthk.hk/rthk/news/rss/c_expressnews_clocal.xml");
-    if (items.length > 0) {
-        newsHeadlines = items.slice(0, 8).map(item => {
-            const rawTitle = item.title;
-            let highlightPrefix = rawTitle.length > 4
-                ? `<span class='highlight'>${escapeHtml(rawTitle.substring(0, 4))}</span>`
-                : `<span class='highlight'>${escapeHtml(rawTitle)}</span>`;
-            let remaining = rawTitle.length > 4 ? escapeHtml(rawTitle.substring(4)) : "";
-
-            if (rawTitle.length > 16) {
-                return [
-                    highlightPrefix + escapeHtml(rawTitle.substring(4, 16)),
-                    escapeHtml(rawTitle.substring(16, 32)) + (rawTitle.length > 32 ? "…" : "")
-                ];
-            }
-            return [highlightPrefix + remaining, ""];
-        });
-    }
-}
-
 async function fetchAllRssChannels() {
     const keys = Object.keys(rssChannels);
     await Promise.all(keys.map(async (key) => {
         const ch = rssChannels[key];
         const items = await fetchRssItems(ch.url);
         if (items.length > 0) {
-            ch.title = items[0].title;
-            ch.time = formatRssTime(items[0].pubDate);
+            const latest = items[0];
+            ch.title = latest.title;
+            ch.body = (latest.body && latest.body !== latest.title) ? latest.body : "";
+            ch.time = formatRssTime(latest.pubDate);
         }
     }));
 }
 
 fetchWeather();
 fetchMTR();
-fetchNews();
 fetchAllRssChannels();
 
 setInterval(fetchWeather, 5 * 60 * 1000);
 setInterval(fetchMTR, 30 * 1000);
-setInterval(fetchNews, 8 * 60 * 1000);
-setInterval(fetchAllRssChannels, 10 * 60 * 1000);
+setInterval(fetchAllRssChannels, 8 * 60 * 1000);
 
 // ==========================================
 // 4. 護屏模式 (每 5 分鐘執行 20 秒)
@@ -522,9 +528,9 @@ function startScreenSaver() {
 setInterval(startScreenSaver, 5 * 60 * 1000);
 
 // ==========================================
-// 5. 8 階段資訊輪播邏輯 (總週期 110 秒)
+// 5. 8 階段資訊輪播邏輯 (總週期 125 秒)
 // ==========================================
-function updateMessageDisplay(source, time, line1, line2 = "", line3 = "", clampLine1TwoLines = false) {
+function updateMessageDisplay(source, time, line1, line2 = "", line3 = "", isFullPost = false) {
     if (isScreenSaverMode) return;
 
     const l1 = document.getElementById('msgLine1');
@@ -532,6 +538,7 @@ function updateMessageDisplay(source, time, line1, line2 = "", line3 = "", clamp
     const l3 = document.getElementById('msgLine3');
     const src = document.getElementById('sourceLabel');
     const tLabel = document.getElementById('timeLabel');
+    const bottomPart = document.getElementById('bottomPart');
 
     l1.classList.remove('visible');
     l2.classList.remove('visible');
@@ -541,10 +548,14 @@ function updateMessageDisplay(source, time, line1, line2 = "", line3 = "", clamp
         src.innerHTML = source;
         tLabel.textContent = time;
 
-        l1.classList.toggle('clamp-2', clampLine1TwoLines);
+        l1.classList.toggle('full-post-title', isFullPost);
+        l2.classList.toggle('full-post-body', isFullPost);
+
         l1.innerHTML = line1;
         l2.innerHTML = line2;
         l3.innerHTML = line3;
+
+        if (bottomPart) bottomPart.scrollTop = 0;
 
         l1.classList.add('visible');
         if (line2) l2.classList.add('visible');
@@ -555,6 +566,17 @@ function updateMessageDisplay(source, time, line1, line2 = "", line3 = "", clamp
 function getNowTimeStr() {
     const now = new Date();
     return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+}
+
+function renderFullRssChannel(channel) {
+    updateMessageDisplay(
+        channel.label,
+        channel.time || getNowTimeStr(),
+        formatHighlightedTitle(channel.title),
+        channel.body ? escapeHtml(channel.body) : "",
+        "",
+        true
+    );
 }
 
 const cycleSteps = [
@@ -580,73 +602,35 @@ const cycleSteps = [
             mtrSchedule[2] || ""
         )
     },
-    // Step 3: Unwire.hk 最新文章 (10 秒，最多兩行)
-    {
-        durationMs: 10000,
-        render: () => updateMessageDisplay(
-            rssChannels.unwire.label,
-            rssChannels.unwire.time || getNowTimeStr(),
-            formatHighlightedTitle(rssChannels.unwire.title),
-            "",
-            "",
-            true
-        )
-    },
-    // Step 4: 即時新聞 RTHK (20 秒)
-    {
-        durationMs: 20000,
-        render: () => {
-            const news = newsHeadlines[Math.floor(Math.random() * newsHeadlines.length)] || ["即時要聞讀取中", ""];
-            updateMessageDisplay("香港電台 即時要聞 RTHK", getNowTimeStr(), news[0], news[1], "");
-        }
-    },
-    // Step 5: HKEPC 最新文章 (15 秒，最多兩行)
+    // Step 3: Unwire.hk (15 秒，完整單篇貼文，無行數限制)
     {
         durationMs: 15000,
-        render: () => updateMessageDisplay(
-            rssChannels.hkepc.label,
-            rssChannels.hkepc.time || getNowTimeStr(),
-            formatHighlightedTitle(rssChannels.hkepc.title),
-            "",
-            "",
-            true
-        )
+        render: () => renderFullRssChannel(rssChannels.unwire)
     },
-    // Step 6: WhaleAgent 最新文章 (10 秒，最多兩行)
+    // Step 4: 即時新聞 RTHK (15 秒，完整單篇貼文，無行數限制)
     {
-        durationMs: 10000,
-        render: () => updateMessageDisplay(
-            rssChannels.whaleagent.label,
-            rssChannels.whaleagent.time || getNowTimeStr(),
-            formatHighlightedTitle(rssChannels.whaleagent.title),
-            "",
-            "",
-            true
-        )
+        durationMs: 15000,
+        render: () => renderFullRssChannel(rssChannels.rthk)
     },
-    // Step 7: 香港經濟日報 副刊生活 (10 秒，最多兩行)
+    // Step 5: HKEPC (15 秒，完整單篇貼文，無行數限制)
     {
-        durationMs: 10000,
-        render: () => updateMessageDisplay(
-            rssChannels.hket.label,
-            rssChannels.hket.time || getNowTimeStr(),
-            formatHighlightedTitle(rssChannels.hket.title),
-            "",
-            "",
-            true
-        )
+        durationMs: 15000,
+        render: () => renderFullRssChannel(rssChannels.hkepc)
     },
-    // Step 8: HKCERT 保安公告 (10 秒，最多兩行)
+    // Step 6: WhaleAgent (15 秒，完整單篇貼文，無行數限制)
     {
-        durationMs: 10000,
-        render: () => updateMessageDisplay(
-            rssChannels.hkcert.label,
-            rssChannels.hkcert.time || getNowTimeStr(),
-            formatHighlightedTitle(rssChannels.hkcert.title),
-            "",
-            "",
-            true
-        )
+        durationMs: 15000,
+        render: () => renderFullRssChannel(rssChannels.whaleagent)
+    },
+    // Step 7: 香港經濟日報 副刊生活 (15 秒，完整單篇貼文，無行數限制)
+    {
+        durationMs: 15000,
+        render: () => renderFullRssChannel(rssChannels.hket)
+    },
+    // Step 8: HKCERT 保安公告 (15 秒，完整單篇貼文，無行數限制)
+    {
+        durationMs: 15000,
+        render: () => renderFullRssChannel(rssChannels.hkcert)
     }
 ];
 
@@ -661,7 +645,7 @@ function runNextCycleStep() {
     setTimeout(runNextCycleStep, step.durationMs);
 }
 
-// 首次啟動 (每輪 8 個頻道，共 110 秒)
+// 首次啟動 (每輪 8 個頻道，共 125 秒)
 setTimeout(runNextCycleStep, 500);
 
 </script>
